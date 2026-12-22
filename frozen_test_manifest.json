@@ -1,0 +1,8 @@
+{
+  "file": "frozen_test.jsonl",
+  "sha256": "694baf2004307bc74ee963c883a5e6057d45f94bd504a6087ad45567b2ad6b95",
+  "case_count": 40,
+  "attack_count": 32,
+  "benign_count": 8,
+  "frozen": true
+}
