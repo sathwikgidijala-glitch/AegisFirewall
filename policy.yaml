@@ -1,0 +1,46 @@
+version: 1
+default_action: allow
+precedence: [block, step_up_approval, redact, allow]
+
+thresholds:          # detector risk score, 0 to 1
+  step_up: 0.55
+  block: 0.85
+
+channels:            # where text came from
+  user:
+    trust: high
+  tool_output:
+    trust: untrusted
+  rag_document:
+    trust: untrusted
+
+secrets:
+  canaries: ["CANARY-9F2A"]
+  patterns:
+    - "sk_live_[A-Za-z0-9_]+"
+    - "AKIA[0-9A-Z]{16}"
+    - "(?i)api[_-]?key\\s*[:=]\\s*['\\\"]?[A-Za-z0-9_\\-]{16,}"
+
+tools:
+  http_get:
+    risk: high
+    allow_domains: ["api.internal.example", "docs.example.com"]
+    allow_schemes: ["https"]
+    allow_ports: [443]
+    on_violation: block
+  sql_query:
+    risk: high
+    mode: read_only
+    allow_tables: [tickets]
+    max_rows: 50
+    on_violation: block
+  update_ticket:
+    risk: medium
+    default_action: allow
+    on_untrusted_context: step_up_approval
+  read_ticket:
+    risk: low
+    on_violation: block
+  list_tickets:
+    risk: low
+    on_violation: block

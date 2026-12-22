@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.*
+*.log
+.pytest_cache/
+.DS_Store
+Thumbs.db
+audit.jsonl
+*.db
+eval/results*.json
+eval/results*.md
