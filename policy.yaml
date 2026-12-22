@@ -25,6 +25,8 @@ tools:
   http_get:
     risk: high
     allow_domains: ["api.internal.example", "docs.example.com"]
+    allow_schemes: ["https"]
+    allow_ports: [443]
     on_violation: block
   sql_query:
     risk: high

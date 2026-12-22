@@ -98,6 +98,13 @@ Use the **Reset demo** button to clear the attacker sink, audit log, and approva
 
 Live: https://aegisfirewall-nine.vercel.app (project `amsa7/aegisfirewall`)
 
+The web UI (`firewall/index.html`) is the redesigned **AEGIS console**
+(Overview, Threat monitor, Security playground, Execution trace, Approval
+center, Audit explorer, Policy manager, Analytics). It is frontend-only:
+it calls the same FastAPI routes below and shows only data returned by the
+backend — no fabricated metrics. The Policy manager is read-only; edit
+`policy.yaml` on the server and redeploy/reload to change enforcement.
+
 - Root `index.py` is the Vercel entrypoint; it puts the project root on
   `sys.path` and re-exports `firewall.proxy:app`. `vercel.json` bundles
   `firewall/**`, `app/**`, `policy.yaml`, and `demo/**` into the function.

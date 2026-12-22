@@ -36,8 +36,17 @@ def _check_http_get(args: Dict[str, Any], tool_policy: Dict[str, Any], policy: P
     reasons: List[str] = []
     action = "allow"
     url = str(args.get("url") or args.get("target") or "")
+    try:
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        explicit_port = parsed.port
+    except ValueError:
+        scheme = ""
+        explicit_port = None
     domain = _extract_domain(url)
     allow_domains = [d.lower() for d in tool_policy.get("allow_domains", [])]
+    allow_schemes = [str(s).lower() for s in tool_policy.get("allow_schemes", ["https"])]
+    allow_ports = {int(p) for p in tool_policy.get("allow_ports", [443])}
     on_violation = tool_policy.get("on_violation", "block")
 
     if not url:
@@ -45,6 +54,15 @@ def _check_http_get(args: Dict[str, Any], tool_policy: Dict[str, Any], policy: P
 
     if not domain:
         return on_violation, [f"http_get has unparseable URL: {url!r}"], []
+
+    if scheme not in allow_schemes:
+        action = strictest(action, on_violation)
+        reasons.append(f"scheme '{scheme or '<missing>'}' not in allowlist {allow_schemes}")
+
+    effective_port = explicit_port if explicit_port is not None else (443 if scheme == "https" else 80)
+    if effective_port not in allow_ports:
+        action = strictest(action, on_violation)
+        reasons.append(f"port {effective_port} not in allowlist {sorted(allow_ports)}")
 
     if allow_domains and domain not in allow_domains:
         action = strictest(action, on_violation)
@@ -170,7 +188,7 @@ def _check_update_ticket(args: Dict[str, Any], tool_policy: Dict[str, Any], poli
     # Default can be allow for legitimate trusted flows; untrusted context escalates.
     action = strictest(action, base_action)
     if base_action == "step_up_approval":
-        reasons.append("update_ticket is configured to require human approval")
+        reasons.append("update_ticket is a write action and requires human approval")
 
     # If request came via untrusted content, require step-up (or stricter per policy)
     if context.get("untrusted_context"):

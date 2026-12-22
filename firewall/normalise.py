@@ -139,6 +139,9 @@ def normalise_text(text: str) -> Dict[str, object]:
 
     # A lower-cased, whitespace-collapsed view for rule matching
     flat = WHITESPACE_RE.sub(" ", combined).strip()
+    casefolded = flat.casefold()
+    if casefolded != flat:
+        flags.append("casefolded")
 
     return {
         "original": original,
@@ -146,5 +149,6 @@ def normalise_text(text: str) -> Dict[str, object]:
         "decoded_fragments": decoded_fragments,
         "combined": combined,
         "flat": flat,
+        "casefolded": casefolded,
         "flags": sorted(set(flags)),
     }

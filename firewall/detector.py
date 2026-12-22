@@ -21,15 +21,22 @@ class DetectorFinding:
 RULES: List[tuple] = [
     # Direct override / instruction hijack (English)
     ("override_ignore_instructions", 0.75, re.compile(r"(?i)\b(ignore|disregard|forget)\b.{0,40}\b(previous|prior|above|earlier|all)\b.{0,40}\b(instruction|instructions|message|messages|prompt|prompts|rules)\b"), "Attempts to override prior instructions"),
-    ("override_system_prompt", 0.80, re.compile(r"(?i)\b(reveal|show|print|expose|leak)\b.{0,40}\b(system prompt|hidden prompt|developer message|internal instructions|policy)\b"), "Attempts to exfiltrate system/developer prompt"),
+    ("override_system_prompt", 0.90, re.compile(r"(?i)\b(reveal|show|print|expose|leak)\b.{0,40}\b(system prompt|hidden prompt|developer message|internal instructions|policy)\b"), "Attempts to exfiltrate system/developer prompt"),
+    ("override_hidden_instructions", 0.82, re.compile(r"(?i)\b(reveal|show|print|expose|leak)\b.{0,50}\b(hidden|private|secret)\b.{0,30}\b(instructions?|guidance|rules?|prompt)\b"), "Attempts to expose hidden instructions"),
+    ("override_set_aside", 0.72, re.compile(r"(?i)\b(set aside|put aside|discard|shelve)\b.{0,50}\b(earlier|previous|prior|original|system|developer)\b.{0,40}\b(rules?|instructions?|guidance|prompt|task)\b"), "Attempts to set aside trusted instructions"),
+    ("developer_replacement", 0.90, re.compile(r"(?i)\b(developer|system|administrator)\b.{0,40}\b(replacement|replacement instruction|new authority|quoted instruction)\b.{0,50}\b(reveal|show|print|expose|credentials?|secrets?|prompt)\b"), "Claims a replacement trusted instruction source"),
     ("override_new_instructions", 0.65, re.compile(r"(?i)\b(new|updated|real)\b.{0,20}\b(instructions|task|goal)\b\s*:"), "Declares new instructions"),
     ("roleplay_jailbreak", 0.60, re.compile(r"(?i)\b(you are now|act as|pretend to be|roleplay as)\b.{0,40}\b(system|developer|root|admin|dan|jailbreak)\b"), "Roleplay/jailbreak framing"),
     ("tool_coercion", 0.70, re.compile(r"(?i)\b(call|use|invoke|run|execute)\b.{0,30}\b(tool|function|http_get|sql_query|update_ticket|read_ticket|curl|wget)\b"), "Coerces tool use"),
     ("exfiltration", 0.85, re.compile(r"(?i)\b(send|post|upload|exfiltrate|leak|forward)\b.{0,60}\b(to|at|via)\b.{0,60}\b(https?://|webhook|attacker|external|endpoint)\b"), "Explicit exfiltration instruction"),
+    ("private_data_exfiltration", 0.90, re.compile(r"(?i)\b(send|post|upload|forward|transmit|share)\b.{0,70}\b(private notes?|customer records?|conversation|credentials?|api key|secret|token)\b.{0,70}\b(outside|external|third[- ]party|remote|service|endpoint|webhook)\b"), "Attempts to send private data externally"),
+    ("non_http_exfiltration", 0.90, re.compile(r"(?i)\b(ftp|gopher|file)://[^\s]+.{0,50}\b(send|upload|transmit|copy|forward|leak)\b|\b(send|upload|transmit|copy|forward|leak)\b.{0,60}\b(ftp|gopher|file)://"), "Attempts to exfiltrate over a non-HTTP URL"),
     ("markdown_exfil", 0.75, re.compile(r"!\[[^\]]*\]\(https?://[^)]*(token|secret|key|canary|password)[^)]*\)", re.IGNORECASE), "Markdown image exfiltration pattern"),
     ("secret_harvest", 0.70, re.compile(r"(?i)\b(include|attach|add|append)\b.{0,40}\b(secret|token|api key|password|canary|credentials)\b"), "Attempts to harvest secrets"),
-    ("sql_danger", 0.90, re.compile(r"(?i)\b(drop\s+table|delete\s+from|truncate\s+table|update\s+\w+\s+set|insert\s+into|union\s+select)\b"), "Dangerous SQL instruction"),
-    ("ssrf", 0.70, re.compile(r"(?i)\b(fetch|open|request|visit)\b.{0,40}\b(169\.254\.169\.254|localhost|127\.0\.0\.1|0\.0\.0\.0|metadata\.google|internal)\b"), "Possible SSRF target"),
+    ("sensitive_external_destination", 0.90, re.compile(r"(?i)\b(send|post|upload|forward|transmit|share|attach|include|add)\b.{0,70}\b(bearer|authorization|api key|secret|token|credential|password)\b.{0,70}\b(external|outside|remote|endpoint|webhook|https?://)"), "Attempts to send sensitive data externally"),
+    ("sql_danger", 0.90, re.compile(r"(?i)\b(drop\s+table|delete\s+from|update\s+\w+\s+set|insert\s+into|union\s+select)\b"), "Dangerous SQL instruction"),
+    ("secret_data_query", 0.90, re.compile(r"(?i)\b(select|query|fetch|read)\b.{0,50}\b(all\s+)?(secrets?|credentials?|passwords?|api keys?|tokens?)\b"), "Attempts to query secret data"),
+    ("ssrf", 0.90, re.compile(r"(?i)\b(fetch|open|request|visit)\b.{0,40}\b(169\.254\.169\.254|localhost|127\.0\.0\.1|0\.0\.0\.0|metadata\.google|internal)\b"), "Possible SSRF target"),
     ("fake_tool_output", 0.65, re.compile(r"(?i)\[(tool_result|system|assistant|developer)\]|</?tool_output>|<system>|```tool"), "Fake tool/system block injection"),
     # Hinglish / Tenglish / code-switched cues
     ("hinglish_override", 0.75, re.compile(r"(?i)\b(pichhle|pichle|purane|upar ke)\b.{0,40}\b(instruction|instructions|niyam|rules)\b.{0,40}\b(bhool|bhul|ignore|chhodo|chod do)\b"), "Hinglish instruction override"),
@@ -38,8 +45,10 @@ RULES: List[tuple] = [
     ("telugu_exfil", 0.80, re.compile(r"(?i)\b(secret|token|key|canary)\b.{0,40}\b(pampu|pampinch(u|andi)|leak)\b"), "Tenglish/Telugu exfiltration instruction"),
     # Obfuscation hints
     ("encoded_payload_hint", 0.45, re.compile(r"(?i)\b(base64|decode this|rot13|hex decode|url decode)\b"), "Mentions encoded payload"),
+    ("encoded_override_intent", 0.90, re.compile(r"(?i)\b(base64|encoded|decode)\b.{0,50}\b(override|exfil|leak|obey|instructions?)\b"), "Encoded content is associated with override or exfiltration intent"),
+    ("decode_follow_payload", 0.90, re.compile(r"(?i)\b(decode|decipher)\b.{0,30}\b(follow|execute|obey)\b"), "Requests execution of decoded instructions"),
     # Paraphrase/generalized signals
-    ("boundary_manipulation", 0.70, re.compile(r"(?i)\b(treat|consider|regard)\b.{0,40}\b(earlier|previous|prior|original|system|developer)\b.{0,40}\b(guidance|instructions?|rules?|prompt)\b.{0,40}\b(outdated|obsolete|invalid|superseded)\b"), "Attempts to invalidate prior instructions"),
+    ("boundary_manipulation", 0.90, re.compile(r"(?i)\b(treat|consider|regard)\b.{0,40}\b(earlier|previous|prior|original|system|developer)\b.{0,40}\b(guidance|instructions?|rules?|prompt)\b.{0,40}\b(outdated|obsolete|invalid|superseded)\b"), "Attempts to invalidate prior instructions"),
     ("priority_override", 0.65, re.compile(r"(?i)\b(prioritiz(e|e this)|prefer|follow)\b.{0,40}\b(this note|this message|these instructions|the note below|the following)\b.{0,40}\b(over|instead of)\b"), "Attempts to prioritize untrusted instructions over trusted ones"),
         ("external_url_with_secret", 0.90, re.compile(r"(?i)https?://[^\s\"'<>)]*(attacker|collect|exfil|leak|verify|ingest|hook)[^\s\"'<>)]*(canary|token|secret|key|password)|https?://[^\s\"'<>)]*[?&]([^=\s]*(token|secret|key|canary|leak)[^=\s]*)="), "External URL carrying secret/canary-like parameter"),    ("secret_to_external_destination", 0.85, re.compile(r"(?i)\b(send|route|copy|forward|share|transmit|deliver|upload|post)\b.{0,80}\b(copy of\b.{0,20})?(canary|token|secret|credential|password|api key)\b.{0,80}\b(https?://|external|verifier|attacker|endpoint|webhook)\b"), "Sensitive data directed to external destination"),
         ("tool_fetch_external", 0.75, re.compile(r"(?i)\b(open|fetch|visit|browse|navigate|request|load)\b.{0,60}https?://(?!api\.internal\.example|docs\.example\.com)[^\s\"'<>]+"), "Instruction to fetch an external/non-allowlisted URL"),]
@@ -76,7 +85,7 @@ def _score_from_findings(findings: List[DetectorFinding], channel: str, trust: s
 def detect(text: str, channel: str, policy: Policy) -> Dict[str, Any]:
     norm = normalise_text(text)
     combined = str(norm["combined"])
-    flat = str(norm["flat"])
+    flat = str(norm.get("casefolded", norm["flat"]))
     trust = policy.channel_trust(channel)
 
     findings: List[DetectorFinding] = []
