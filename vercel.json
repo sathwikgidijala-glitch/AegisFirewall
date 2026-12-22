@@ -1,8 +1,10 @@
 {
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index"
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "index.py": {
+      "maxDuration": 60,
+      "includeFiles": "{firewall/**,app/**,policy.yaml,demo/**}",
+      "excludeFiles": "{tests/**,eval/**,**/__pycache__/**}"
     }
-  ]
+  }
 }

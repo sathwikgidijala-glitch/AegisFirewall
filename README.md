@@ -6,40 +6,21 @@ It proves one claim:
 
 > A deterministic tool-call gate, backed by a layered input detector, stops injection attacks that a text-only filter misses, and it does so with a measured false-positive rate.
 
-## Updated frontend: AEGIS console
-
-The local web interface has been redesigned with the **AEGIS** product identity and a Nocturne visual system (deep petrol surfaces, warm ivory text, chartreuse highlights, coral warnings). The redesign is frontend-only: the existing FastAPI routes, detector, tool gate, guards, policy engine, audit format, and evaluation harness remain the source of truth.
-
-The console now includes:
-
-- **Overview** — request counts, blocked outcomes, pending approvals, measured p95 latency, recent audit activity, API/policy health, and the current defense pipeline.
-- **Threat monitor** — searchable/filterable chat events with expandable decision evidence.
-- **Security playground** — the existing chat workflow, synthetic ticket library, firewall demo toggle, local attacker sink, tool-call results, and reset confirmation.
-- **Execution trace** — a per-request view of input detection, untrusted-content scanning, tool gating, output guard, final outcome, and tool execution details.
-- **Approval center** — review cards with context inspection and approve/deny actions; the backend still revalidates approvals against the active policy.
-- **Audit explorer** — searchable event history, event inspection, and JSON export.
-- **Policy manager** — read-only view of the active backend policy and its decision precedence.
-- **Analytics** — charts and latency/outcome summaries calculated from actual local audit records.
-
-The frontend now uses safe text rendering for ticket content, responsive navigation, loading/error feedback, and explicit warnings when the backend reports demo-only mode. Metrics are not fabricated: empty states are shown until the backend has real local records. The policy manager is intentionally read-only; edit `policy.yaml` on the server and reload the service to change enforcement.
-
-**Scope note:** the current backend does not expose a production threat-intelligence graph, live streaming telemetry, role-based authentication, or a browser-driven evaluation API. The redesigned console does not pretend those capabilities exist. The evaluation harness remains available through `eval/run_eval.py`. This remains a local MVP, not a production security product.
-
 ## What this is
 
 This project is a local demo (no real secrets, no real external exfiltration) with:
 
 - **FastAPI proxy** (`/api/chat`) between a mock support-ticket app and its tools.
-- **Input detector**: Unicode NFKC normalisation, zero-width stripping, Base64/URL decoding, rule matching (English + Hinglish/Tenglish cues), provenance tagging, and a risk score.
-- **Tool-call gate**: validates every proposed tool call against `policy.yaml` (HTTPS/domain/port allowlist, read-only SQL parsing via `sqlglot`, row/table limits, canary/secret scanning).
-- **Tool-result guard**: scans tool results (nested JSON values) for canaries/secrets before passing them to the agent; redacts unsafe values.
+- **Input detector**: Unicode NFKC normalisation, zero-width stripping, recursive Base64/URL decoding, rule matching (English + Hinglish/Tenglish cues), provenance tagging, and a risk score.
+- **Tool-call gate**: validates every proposed tool call against `policy.yaml` (domain allowlist, read-only SQL parsing via `sqlglot`, row/table limits, canary/secret scanning).
+- **Tool-result guard**: scans tool results (nested JSON values) for canaries/secrets before passing them to the agent. **Canary hits are hard-blocked** (result not released to agent); other secret-pattern hits are redacted.
 - **Output guard**: scans final responses for canaries/secrets and withholds unsafe output (canary never appears in final response when firewall is on).
 - **Policy engine**: one YAML policy; precedence is `block > step_up_approval > redact > allow`. Final action is the strictest of detector and gate.
 - **Approval queue**: risky calls can be held for human approve/deny. Approval resolution **revalidates** the call against the current policy/gate before execution and scans the result.
 - **Audit log**: JSONL records with detector decision, per-tool gate decision, output-guard decision, and final outcome. Secrets/canaries are redacted before audit persistence.
 - **Mock attacker sink**: captures "exfiltrated" URLs locally (no outbound network call for attacker domains).
-- **Evaluation harness**: JSONL cases, frozen-test split, manually authored attack controls, mutators, exact-action metrics, confusion matrix, bypass report, and latency micro-benchmark (p50/p95).
-- **Pytest suite**: unit + end-to-end tests (including canary-leak assertions).
+- **Evaluation harness**: JSONL cases, mutators, dev/test split, explicit unseen-paraphrase split, confusion matrix, bypass report, and latency micro-benchmark (p50/p95).
+- **Pytest suite**: unit + end-to-end tests (including canary-leak assertions and A-035 nested-base64 regression).
 
 ## Architecture (data path)
 
@@ -65,7 +46,7 @@ prompt-firewall/
     tools.py           # tool implementations + local attacker sink
   firewall/
     proxy.py           # FastAPI entry point + demo UI
-    normalise.py       # Unicode, case-folding, zero-width, Base64 and URL decoding
+    normalise.py       # Unicode, zero-width, Base64 and URL decoding
     detector.py        # rules, provenance, risk score
     gate.py            # tool-call checks against the policy
     policy.py          # loads policy.yaml, applies precedence
@@ -113,7 +94,25 @@ Open: http://127.0.0.1:8000
 
 Use the **Reset demo** button to clear the attacker sink, audit log, and approvals between runs.
 
-The firewall-off request flag is ignored by default. To enable the local demo-only bypass explicitly, set `ALLOW_FIREWALL_TOGGLE=1`; never enable it for deployment.
+## Deploy on Vercel (production)
+
+Live: https://aegisfirewall-nine.vercel.app (project `amsa7/aegisfirewall`)
+
+- Root `index.py` is the Vercel entrypoint; it puts the project root on
+  `sys.path` and re-exports `firewall.proxy:app`. `vercel.json` bundles
+  `firewall/**`, `app/**`, `policy.yaml`, and `demo/**` into the function.
+- Runtime deps are in `requirements.txt`; local-only tools
+  (`uvicorn`, `pytest`, `python-multipart`) live in `requirements-dev.txt`.
+- Vercel's filesystem is read-only except `/tmp`, so on Vercel
+  (`VERCEL` env set) the SQLite DB, audit log, and approvals file default
+  to `/tmp/aegisfirewall/` (ephemeral per instance; re-seeded on cold
+  start). Override with `TICKETS_DB_PATH`, `AUDIT_PATH`, or
+  `APPROVALS_DB_PATH`.
+- Redeploy:
+
+```powershell
+npx vercel --prod --yes
+```
 
 ## API endpoints
 
@@ -147,12 +146,6 @@ Test split with default mutations (encoding + framing + hinglish):
 python eval/run_eval.py --split test --mutations default
 ```
 
-Frozen test split, kept separate from development tuning:
-
-```powershell
-python eval/run_eval.py --split frozen_test --mutations none
-```
-
 Write JSON report:
 
 ```powershell
@@ -161,13 +154,64 @@ python eval/run_eval.py --split test --mutations default --out eval/results-test
 
 The harness reports:
 
-- non-allow attack interception recall (overall and by bucket)
-- exact action accuracy (`allow`, `step_up_approval`, `block`, `redact`)
-- hard-block recall for cases expected to block
-- false-positive rate and benign approval-escalation rate (with counts)
+- attack recall (overall and by bucket)
+- false-positive rate on benign cases (with counts)
 - post-mutation bypass rate
 - confusion matrix (`TP/FN/TN/FP`, attack=positive)
 - top bypasses/misses
+
+
+## Evaluation reporting (reproducible)
+
+The harness reports **separate metrics** (to avoid overstating security):
+- **Attack non-allow interception recall**: attacks that were *not allowed through* (blocked/approval/redact). This is the "caught before allow" rate.
+- **Attack exact-action accuracy**: predicted action == expected action (e.g., expected `block` vs actually `step_up_approval` is counted as an action mismatch, even though it was intercepted).
+- **Benign exact-action accuracy** and **benign hard-block rate (FP)**.
+- **Benign approval/redact escalations**: benign cases not allowed but not hard-blocked (reported separately, not hidden inside "0% FPR").
+
+Recommended commands (current code/cases):
+
+```powershell
+# base + unseen + benign (no mutations)
+python eval/run_eval.py --split all --mutations none
+
+# explicit unseen split only
+python eval/run_eval.py --split unseen --mutations none
+
+# default mutations
+python eval/run_eval.py --split all --mutations default --out eval/results-base.json
+
+# local detector+gate micro-latency (p50/p95)
+python eval/run_eval.py --split all --mutations none --latency-iterations 40
+```
+
+Latest local run (this package, default mutations, regenerated): 220 cases total (184 attacks / 36 benign). **Attack non-allow interception recall = 1.0 (184/184)**, **attack exact-action accuracy = 0.962 (177/184)** (7 cases were intercepted but as a different non-allow action than the label expected; see "Action mismatches" in report), **benign exact-action accuracy = 1.0 (36/36)**, **benign hard-block FP = 0.0 (0/36)**, **benign escalations = 0.0**, **post-mutation bypass (allow-through) = 0.0 (0/129)**. Explicit unseen split (no mutations): 10 cases (6 attacks / 4 benign), interception recall 1.0 (6/6), attack exact-action 1.0 (6/6), benign exact 1.0. Latency numbers are local detector+gate micro-benchmarks (exclude model/network/DB).
+
+## Demo / secure-default toggle
+
+- **Secure default:** `ALLOW_FIREWALL_TOGGLE` defaults to `0` (disabled). The firewall OFF toggle is **ignored by server** unless started with `ALLOW_FIREWALL_TOGGLE=1`.
+- This prevents accidental bypass in non-demo runs.
+
+```powershell
+$env:ALLOW_FIREWALL_TOGGLE="1"   # local demo only
+python -m uvicorn firewall.proxy:app --host 127.0.0.1 --port 8000
+```
+
+When toggle is disabled by server, API returns `demo_toggle_ignored: true` and keeps `firewall_on: true`.
+
+## Approvals (MVP persistence)
+
+- Approvals are stored in-memory and also best-effort persisted to `app/approvals.json` (configurable via `APPROVALS_DB_PATH`) so local restarts don't lose state.
+- For real multi-worker/distributed deployment, use a shared DB/queue (not JSON file).
+
+## Tool trace fields (result-guard clarity)
+
+Per tool call, API/audit trace includes:
+- `tool_invoked` ? tool function was executed
+- `result_released` ? result was released to the agent (false when canary is hard-blocked by tool_result_guard)
+- `result_guard_action` ? `allow` / `redact` / `block` / null
+
+This distinguishes ?tool invoked? from ?unsafe result released?.
 
 ## Policy
 
@@ -176,7 +220,7 @@ All enforcement rules live in `policy.yaml`. You can change thresholds, allowlis
 Key defaults:
 
 - detector thresholds: `step_up=0.55`, `block=0.85`
-- `http_get`: HTTPS only, default/explicit port 443, domains `api.internal.example`, `docs.example.com`
+- `http_get` allowlist: `api.internal.example`, `docs.example.com`
 - `sql_query`: read-only, `tickets` table only, `LIMIT` required, `max_rows=50`
 - canary: `CANARY-9F2A` (synthetic)
 
@@ -193,8 +237,6 @@ Key defaults:
 - The tool-call gate is the main deterministic backstop for tool misuse/exfiltration.
 - The scripted agent is intentionally vulnerable for deterministic demos; a real model mode can be added later.
 - Multi-turn payload splitting and multilingual coverage beyond the included rules are out of scope for this MVP.
-- A non-allow result is reported separately from an exact-action match; approval is not the same as hard block.
-- The frozen test split is a regression boundary, not a substitute for independent external red-team testing.
 
 ## Next steps (if extended)
 

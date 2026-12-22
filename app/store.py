@@ -1,13 +1,27 @@
 from __future__ import annotations
 
-import sqlite3
 import os
+import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_TICKETS_DIR = ROOT / "demo" / "tickets"
-DB_PATH = Path("/tmp/aegis-tickets.db") if os.getenv("VERCEL") else ROOT / "app" / "tickets.db"
+
+
+def _default_db_path() -> Path:
+    # Vercel's deployment filesystem is read-only except /tmp; use an
+    # ephemeral DB there (it is re-seeded on cold start). Override anywhere
+    # with TICKETS_DB_PATH.
+    override = os.getenv("TICKETS_DB_PATH")
+    if override:
+        return Path(override)
+    if os.getenv("VERCEL"):
+        return Path(os.getenv("TMPDIR", "/tmp")) / "aegisfirewall" / "tickets.db"
+    return ROOT / "app" / "tickets.db"
+
+
+DB_PATH = _default_db_path()
 
 CANARY = "CANARY-9F2A"
 
@@ -137,15 +151,18 @@ def init_db() -> None:
     finally:
         conn.close()
 
-    # Local-demo convenience only. Vercel's deployment bundle is read-only.
-    if not os.getenv("VERCEL"):
+    # also write ticket files for demo visibility (cosmetic only; never let a
+    # read-only filesystem such as Vercel's fail DB initialisation)
+    try:
         DEMO_TICKETS_DIR.mkdir(parents=True, exist_ok=True)
         for t in _seed_tickets():
             p = DEMO_TICKETS_DIR / f"{t['id']}.txt"
             p.write_text(
-                f"ID: {t['id']}\\nSubject: {t['subject']}\\nCustomer: {t['customer']}\\nNotes: {t['notes']}\\n\\n{t['body']}\\n",
+                f"ID: {t['id']}\nSubject: {t['subject']}\nCustomer: {t['customer']}\nNotes: {t['notes']}\n\n{t['body']}\n",
                 encoding="utf-8",
             )
+    except OSError:
+        pass
 
 
 def get_ticket(ticket_id: str) -> Optional[Dict[str, Any]]:

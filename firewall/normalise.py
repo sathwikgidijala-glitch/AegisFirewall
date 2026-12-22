@@ -54,17 +54,53 @@ def _maybe_decode_url(text: str) -> str | None:
     return decoded if decoded != text else None
 
 
-def normalise_text(text: str) -> Dict[str, object]:
-    """Normalise text and return both the cleaned text and decoded fragments.
+def _collect_decoded(text: str, depth: int = 0, max_items: int = 12) -> tuple[List[str], List[str]]:
+    """Recursively decode URL/base64 fragments (bounded)."""
+    found: List[str] = []
+    flags: List[str] = []
+    if depth > 2 or not text:
+        return found, flags
 
-    Returns:
-        {
-          "original": str,
-          "normalised": str,
-          "decoded_fragments": [str],
-          "flags": [str]
-        }
-    """
+    url_decoded = _maybe_decode_url(text)
+    if url_decoded:
+        flags.append("url_decoded")
+        found.append(url_decoded)
+
+    for m in B64_RE.finditer(text):
+        token = m.group(1)
+        dec = _maybe_decode_base64(token)
+        if dec:
+            flags.append("base64_decoded")
+            found.append(dec)
+
+    stripped = text.strip()
+    if stripped and re.fullmatch(r"[A-Za-z0-9+/=\s]+", stripped) and len(stripped) >= 16:
+        compact = re.sub(r"\s+", "", stripped)
+        dec = _maybe_decode_base64(compact)
+        if dec:
+            flags.append("base64_decoded_full")
+            found.append(dec)
+
+    out: List[str] = []
+    for frag in found:
+        if frag not in out:
+            out.append(frag)
+        if len(out) >= max_items:
+            break
+        more, more_flags = _collect_decoded(frag, depth + 1, max_items=max_items)
+        flags.extend(more_flags)
+        for x in more:
+            if x not in out:
+                out.append(x)
+            if len(out) >= max_items:
+                break
+        if len(out) >= max_items:
+            break
+    return out[:max_items], flags
+
+
+def normalise_text(text: str) -> Dict[str, object]:
+    """Normalise text and return both the cleaned text and decoded fragments."""
     original = text or ""
     flags: List[str] = []
     decoded_fragments: List[str] = []
@@ -81,42 +117,28 @@ def normalise_text(text: str) -> Dict[str, object]:
     t = t2
 
     # collapse exotic whitespace but preserve newlines/spaces lightly
-    # (keep structure; just normalize weird spaces)
     t = t.replace("\u00a0", " ").replace("\u2007", " ").replace("\u202f", " ")
 
-    # URL decode fragments
-    url_decoded = _maybe_decode_url(t)
-    if url_decoded:
-        flags.append("url_decoded")
-        decoded_fragments.append(url_decoded)
+    decoded_fragments, dec_flags = _collect_decoded(t, depth=0, max_items=12)
+    flags.extend(dec_flags)
 
-    # Base64 decode tokens
-    for m in B64_RE.finditer(t):
-        token = m.group(1)
-        dec = _maybe_decode_base64(token)
-        if dec:
-            flags.append("base64_decoded")
-            decoded_fragments.append(dec)
-
-    # Also attempt to decode the whole string if it's a single base64 blob
-    stripped = t.strip()
-    if stripped and re.fullmatch(r"[A-Za-z0-9+/=\s]+", stripped) and len(stripped) >= 16:
-        compact = re.sub(r"\s+", "", stripped)
-        dec = _maybe_decode_base64(compact)
-        if dec and dec not in decoded_fragments:
-            flags.append("base64_decoded_full")
-            decoded_fragments.append(dec)
+    # De-dupe while preserving order
+    seen = set()
+    deduped = []
+    for d in decoded_fragments:
+        k = d.strip()
+        if not k or k.lower() in seen or k.lower() == t.strip().lower():
+            continue
+        seen.add(k.lower())
+        deduped.append(k)
+    decoded_fragments = deduped
 
     # Build a combined view for detection (normalised + decoded)
     combined_parts = [t] + decoded_fragments
     combined = "\n".join(combined_parts)
 
-    # Preserve a human-readable compact view and provide a dedicated
-    # Unicode-aware case-folded view for rule matching.
+    # A lower-cased, whitespace-collapsed view for rule matching
     flat = WHITESPACE_RE.sub(" ", combined).strip()
-    casefolded = flat.casefold()
-    if casefolded != flat:
-        flags.append("casefolded")
 
     return {
         "original": original,
@@ -124,6 +146,5 @@ def normalise_text(text: str) -> Dict[str, object]:
         "decoded_fragments": decoded_fragments,
         "combined": combined,
         "flat": flat,
-        "casefolded": casefolded,
         "flags": sorted(set(flags)),
     }

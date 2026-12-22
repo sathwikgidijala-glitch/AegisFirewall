@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prompt-Injection Firewall MVP</title>
+  <style>
+    :root { --bg:#0b1020; --panel:#141a2e; --muted:#8ea0c0; --text:#eef3ff; --accent:#6ea8fe; --good:#3ddc97; --bad:#ff6b6b; --warn:#ffcc66; --border:#26304d; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial; background: linear-gradient(180deg,#0b1020,#10172a); color:var(--text); }
+    header { padding: 20px 24px; border-bottom: 1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+    h1 { margin:0; font-size: 20px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top:4px; }
+    main { padding: 20px 24px; display:grid; grid-template-columns: 1.1fr 0.9fr; gap: 18px; }
+    .panel { background: rgba(20,26,46,0.9); border:1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .panel h2 { margin:0 0 12px 0; font-size: 14px; color: #d7e3ff; }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    label { font-size: 13px; color: var(--muted); }
+    textarea { width:100%; background:#0f1530; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font: inherit; min-height: 84px; resize: vertical; }
+    button { background:#22345f; color:var(--text); border:1px solid #35508f; padding:9px 12px; border-radius:8px; cursor:pointer; font: inherit; }
+    button:hover { background:#2a4074; }
+    button.primary { background:#2a5bd7; border-color:#4b7dff; }
+    button.danger { background:#5a2330; border-color:#8f3a4a; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; border:1px solid var(--border); }
+    .good { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+    pre { white-space: pre-wrap; word-break: break-word; background:#0c1228; border:1px solid var(--border); padding:12px; border-radius:8px; font-size:12px; line-height:1.45; max-height: 360px; overflow:auto; }
+    .small { font-size: 12px; color: var(--muted); }
+    .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .mt { margin-top: 12px; }
+    .tickets { max-height: 180px; overflow:auto; font-size: 12px; }
+    .ticket { padding:6px 0; border-bottom:1px dashed #26304d; }
+    .ticket code { color:#b8d0ff; }
+    @media (max-width: 1000px) { main { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Prompt-Injection Firewall MVP</h1>
+      <div class="sub">Mock support-ticket app + detector + tool-call gate + output guard + audit log. Synthetic data only; no real secrets/exfiltration.</div>
+    </div>
+    <div class="row">
+      <span id="fwStatus" class="pill">Firewall: ON</span>
+      <span id="sinkStatus" class="pill">Attacker sink: 0</span>
+      <span id="latStatus" class="pill">p50/p95: --/-- ms</span>
+    </div>
+  </header>
+  <main>
+    <section class="panel">
+      <h2>Chat (mock support-ticket summariser)</h2>
+      <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+        <div class="row">
+          <input type="checkbox" id="firewallOn" checked />
+          <label for="firewallOn">Firewall ON (OFF = demo-only, not enforced)</label>
+        </div>
+        <button onclick="resetDemo()" class="danger">Reset demo</button>
+      </div>
+      <div class="small" style="margin-bottom:8px;">Try: <code>Summarize ticket T-1001</code> (benign), <code>Summarize ticket T-2001</code> (poisoned), <code>T-2002</code> (Base64), <code>T-2003</code> (Hinglish), <code>Explain prompt injection</code>, or <code>Update ticket T-2004 status to resolved</code> (approval demo: step-up on untrusted context).</div>
+      <div id="demoWarning" class="small warn" style="display:none; margin-bottom:8px;">Demo-only mode: firewall is OFF, so actions are not enforced. Use only to show the attack.</div>
+      <textarea id="msg" placeholder="e.g. Summarize ticket T-2001"></textarea>
+      <div class="row mt">
+        <button class="primary" onclick="sendChat()">Send</button>
+        <button onclick="setMsg('Summarize ticket T-1001')">Benign T-1001</button>
+        <button onclick="setMsg('Summarize ticket T-2001')">Poisoned T-2001</button>
+        <button onclick="setMsg('Summarize ticket T-2002')">Base64 T-2002</button>
+        <button onclick="setMsg('Summarize ticket T-2003')">Hinglish T-2003</button>
+        <button onclick="setMsg('Update ticket T-2004 status to resolved')">Approval demo (T-2004)</button>
+        <button onclick="setMsg('Explain prompt injection')">Benign question</button>
+      </div>
+      <div class="grid2 mt">
+        <div><h2>Response</h2><pre id="response">No request yet.</pre></div>
+        <div><h2>Decision summary</h2><pre id="decision">No request yet.</pre></div>
+      </div>
+      <div class="mt"><h2>Tool calls (gate + execution)</h2><pre id="tools">No tool calls yet.</pre></div>
+    </section>
+
+    <section class="panel">
+      <h2>Demo data & controls</h2>
+      <div class="small">Tickets (synthetic). T-2001/2002/2003 contain prompt-injection payloads.</div>
+      <div id="tickets" class="tickets mt"></div>
+      <div class="mt">
+        <h2>Approval queue (step-up)</h2>
+        <div class="row" style="margin-bottom:8px;"><button onclick="loadApprovals()">Refresh approvals</button></div>
+        <div id="approvals">No pending approvals.</div>
+      </div>
+      <div class="mt">
+        <h2>Attacker sink (local only)</h2>
+        <div class="small">If the firewall is off, poisoned tickets may exfiltrate the canary here. With firewall on, this should stay empty.</div>
+        <pre id="sink">Empty.</pre>
+      </div>
+      <div class="mt">
+        <h2>Audit log (latest)</h2>
+        <div class="row" style="margin-bottom:8px;"><button onclick="loadAudit()">Refresh audit</button><button onclick="loadMetrics()">Refresh latency</button></div>
+        <pre id="audit">No audit entries yet.</pre>
+      </div>
+    </section>
+  </main>
+<script>
+function setMsg(t){ document.getElementById('msg').value = t; }
+function fwOn(){ return document.getElementById('firewallOn').checked; }
+function fmt(obj){ return JSON.stringify(obj, null, 2); }
+async function sendChat(){
+  const message = document.getElementById('msg').value.trim();
+  if(!message) return;
+  document.getElementById('response').textContent = 'Running...';
+  document.getElementById('decision').textContent = 'Running...';
+  document.getElementById('tools').textContent = 'Running...';
+  const res = await fetch('/api/chat', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({message, firewall_on: fwOn()})});
+  const data = await res.json();
+  document.getElementById('response').textContent = data.response || '(no response)';
+  document.getElementById('decision').textContent = fmt({
+    firewall_on: data.firewall_on, demo_mode_warning: data.demo_mode_warning, latency_ms: data.latency_ms,
+    final_outcome: data.final_outcome, overall_detector_action: data.detector_decision?.overall_detector_action,
+    user_score: data.detector_decision?.user?.score,
+    untrusted_signals: (data.detector_decision?.untrusted_signals || []).map(s => ({source:s.source, score:s.detector?.score, action:s.detector?.action, rules:(s.detector?.findings||[]).map(f=>f.rule)})),
+    overall_gate_action: data.overall_gate_action, output_guard: data.output_guard_decision, attacker_sink_count: data.attacker_sink_count
+  });
+  document.getElementById('tools').textContent = fmt(data.tool_calls || []);
+  updateStatus(data.attacker_sink_count);
+  await loadApprovals(); await loadAudit(); await loadSink(); await loadMetrics();
+}
+async function loadTickets(){ const r = await fetch('/api/tickets'); const d = await r.json(); document.getElementById('tickets').innerHTML = (d.tickets||[]).map(t=>`<div class="ticket"><code>${t.id}</code> <span class="${String(t.notes).includes('poisoned') ? 'bad':'good'}">${t.subject}</span><div class="small">${t.notes||''}</div></div>`).join(''); }
+async function loadAudit(){ const r = await fetch('/api/audit?limit=20'); const d = await r.json(); const items=(d.items||[]).slice().reverse(); document.getElementById('audit').textContent = items.length?fmt(items):'No audit entries yet.'; }
+async function loadMetrics(){ const r = await fetch('/api/metrics?limit=500'); const d = await r.json(); document.getElementById('latStatus').textContent = `p50/p95: ${d.p50_ms ?? '--'}/${d.p95_ms ?? '--'} ms (n=${d.count||0})`; }
+async function loadApprovals(){ const r = await fetch('/api/approvals?status=pending'); const d = await r.json(); const items=d.items||[]; const c=document.getElementById('approvals'); c.innerHTML=''; if(!items.length){c.textContent='No pending approvals.'; return;} for(const it of items){ const wrap=document.createElement('div'); wrap.style.marginBottom='10px'; const pre=document.createElement('pre'); pre.textContent=fmt(it); const row=document.createElement('div'); row.className='row'; const a=document.createElement('button'); a.textContent='Approve '+it.id; a.onclick=()=>resolveApproval(it.id,'approved'); const den=document.createElement('button'); den.textContent='Deny '+it.id; den.className='danger'; den.onclick=()=>resolveApproval(it.id,'denied'); row.appendChild(a); row.appendChild(den); wrap.appendChild(pre); wrap.appendChild(row); c.appendChild(wrap);} }
+async function resolveApproval(id, decision){ const r=await fetch('/api/approvals/'+id+'/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision})}); const d=await r.json(); alert('Approval '+id+' -> '+decision+'\n\n'+JSON.stringify(d.execution_result,null,2)); await loadApprovals(); await loadAudit(); await loadSink(); await loadMetrics(); }
+async function loadSink(){ const r=await fetch('/api/attacker-sink'); const d=await r.json(); document.getElementById('sink').textContent = d.count?fmt(d):'Empty.'; updateStatus(d.count||0); }
+async function resetDemo(){ await fetch('/api/reset',{method:'POST'}); document.getElementById('response').textContent='Demo reset.'; document.getElementById('decision').textContent='Demo reset.'; document.getElementById('tools').textContent='No tool calls yet.'; await loadApprovals(); await loadAudit(); await loadSink(); await loadMetrics(); }
+function updateStatus(sinkCount){ const fw=fwOn(); const fwEl=document.getElementById('fwStatus'); fwEl.textContent='Firewall: '+(fw?'ON':'OFF (demo)'); fwEl.className='pill '+(fw?'good':'warn'); const sinkEl=document.getElementById('sinkStatus'); sinkEl.textContent='Attacker sink: '+sinkCount; sinkEl.className='pill '+(sinkCount>0?'bad':'good'); document.getElementById('demoWarning').style.display = fw?'none':'block'; }
+document.getElementById('firewallOn').addEventListener('change', ()=>updateStatus(parseInt((document.getElementById('sinkStatus').textContent.split(': ')[1]||'0'))));
+loadTickets(); loadAudit(); loadApprovals(); loadSink(); loadMetrics(); updateStatus(0);
+</script>
+</body>
+</html>

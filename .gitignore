@@ -9,6 +9,13 @@ venv/
 .DS_Store
 Thumbs.db
 audit.jsonl
-*.db
 eval/results*.json
 eval/results*.md
+app/approvals.json
+app/approvals.tmp
+eval/results-*.json
+prompt-injection-firewall-mvp-updated.zip
+*.db
+.vercel/
+.vercel
+.env*

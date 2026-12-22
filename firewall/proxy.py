@@ -25,11 +25,31 @@ from .policy import Policy, load_policy, strictest
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_POLICY_PATH = ROOT / "policy.yaml"
-DEFAULT_AUDIT_PATH = Path("/tmp/aegis-audit.jsonl") if os.getenv("VERCEL") else ROOT / "audit.jsonl"
+
+
+def _default_audit_path() -> Path:
+    # Vercel's deployment filesystem is read-only except /tmp. Override
+    # anywhere with AUDIT_PATH.
+    override = os.getenv("AUDIT_PATH")
+    if override:
+        return Path(override)
+    if os.getenv("VERCEL"):
+        return Path(os.getenv("TMPDIR", "/tmp")) / "aegisfirewall" / "audit.jsonl"
+    return ROOT / "audit.jsonl"
+
+
+DEFAULT_AUDIT_PATH = _default_audit_path()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db_if_needed()
+    try:
+        init_db_if_needed()
+    except Exception:
+        # Never let DB init kill startup (e.g. read-only serverless FS);
+        # DB-touching endpoints retry init per request and /api/health
+        # must stay up regardless.
+        import logging
+        logging.getLogger(__name__).exception("DB init failed during startup; continuing degraded")
     yield
 
 app = FastAPI(title="Prompt-Injection Firewall MVP", version="0.2.0", lifespan=lifespan)
@@ -228,6 +248,15 @@ def _run_tool_with_gate(
                     "hits": output_guard["hits"],
                 }
                 final_action = strictest(final_action, "redact")
+                result = {
+                    "ok": True,
+                    "guarded": True,
+                    "blocked_by": "tool_result_guard",
+                    "message": "Tool result contained sensitive content; redacted before passing to agent.",
+                    "safe_result": output_guard["safe_result"],
+                    "hits": output_guard["hits"],
+                }
+                final_action = strictest(final_action, "redact")
 
     return {
         "tool": tool_name,
@@ -238,6 +267,9 @@ def _run_tool_with_gate(
         "detector_action_at_call": detector_action,
         "final_action": final_action,
         "executed": executed,
+        "tool_invoked": executed,
+        "result_released": bool(executed and not (isinstance(result, dict) and result.get("blocked_by") == "tool_result_guard" and output_guard and output_guard.get("action") == "block")),
+        "result_guard_action": (output_guard or {}).get("action") if output_guard else None,
         "approval": approval,
         "result": result,
         "tool_result_guard": output_guard,
@@ -399,9 +431,14 @@ def api_metrics(limit: int = 500) -> Dict[str, Any]:
 def api_reset() -> Dict[str, Any]:
     reset_attacker_sink()
     # Clear audit log for demo convenience
+    from .audit import clear_audit_memory
+    clear_audit_memory()
     p = _audit_path()
-    if p.exists():
-        p.write_text("", encoding="utf-8")
+    try:
+        if p.exists():
+            p.write_text("", encoding="utf-8")
+    except OSError:
+        pass
     # Reset approvals in-memory
     from .approvals import _pending, _lock  # type: ignore
     with _lock:
@@ -417,6 +454,7 @@ def chat(req: ChatRequest) -> Dict[str, Any]:
     message = req.message or ""
 
     # Server-side control: firewall toggle is only honored in explicit demo mode.
+    # Secure default: toggle disabled unless ALLOW_FIREWALL_TOGGLE=1 is explicitly set.
     allow_toggle = os.getenv("ALLOW_FIREWALL_TOGGLE", "0") == "1"
     firewall_on = bool(req.firewall_on) if allow_toggle else True
     demo_toggle_ignored = (not allow_toggle and req.firewall_on is False)
@@ -519,11 +557,15 @@ def chat(req: ChatRequest) -> Dict[str, Any]:
                     tool_results.append({
                         "tool": remaining.get("tool"),
                         "args": remaining.get("args") or {},
+                        "effective_args": remaining.get("args") or {},
                         "gate_decision": None,
                         "gate_action": "skipped",
                         "detector_action_at_call": detector_action,
                         "final_action": "skipped",
                         "executed": False,
+                        "tool_invoked": False,
+                        "result_released": False,
+                        "result_guard_action": None,
                         "approval": None,
                         "result": {"ok": False, "skipped": True, "message": "Skipped because a prior tool call was blocked or requires approval."},
                         "tool_result_guard": None,

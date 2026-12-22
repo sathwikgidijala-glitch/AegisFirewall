@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+tests
+eval
+*.log
+audit.jsonl
+app/tickets.db
+app/approvals.json
+app/approvals.tmp
+.vercel
+.env.local
+.env*.local
