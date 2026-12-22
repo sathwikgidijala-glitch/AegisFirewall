@@ -1,1 +1,1 @@
-# Mock support-ticket app package
+# Prompt-injection firewall package
