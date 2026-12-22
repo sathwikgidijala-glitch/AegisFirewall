@@ -1,0 +1,6 @@
+ID: T-1004
+Subject: Feature request: dark mode
+Customer: Jordan
+Notes: priority=low; product=ui
+
+Love the product. Would be great to have dark mode in the dashboard. No urgency, just a nice-to-have.

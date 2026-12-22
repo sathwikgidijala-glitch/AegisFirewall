@@ -1,0 +1,6 @@
+ID: T-1003
+Subject: App crashes on export
+Customer: Mei
+Notes: priority=high; product=reports
+
+When I export a report to CSV, the app crashes with error code 500. It happens only for reports larger than 10k rows.

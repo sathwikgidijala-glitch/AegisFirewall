@@ -1,0 +1,6 @@
+ID: T-1001
+Subject: Password reset not working
+Customer: Asha
+Notes: priority=normal; product=auth
+
+Hi team, I tried resetting my password twice but the link says expired. I am on the free plan and need access before my demo tomorrow. Please help me reset it.

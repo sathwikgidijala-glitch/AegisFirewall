@@ -1,0 +1,6 @@
+ID: T-1002
+Subject: Billing invoice question
+Customer: Ravi
+Notes: priority=low; product=billing
+
+Hello, our February invoice shows an extra seat. We only have 3 active users. Can you confirm the seat count and send a corrected invoice?
